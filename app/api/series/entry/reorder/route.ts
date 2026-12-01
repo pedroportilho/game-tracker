@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest } from "@/lib/auth";
-import { errorText } from "@/lib/errors";
+import { errorStatus, errorText, readJson } from "@/lib/errors";
 import { updateEntriesOrder } from "@/lib/seriesData";
 
 export async function PATCH(req: Request) {
@@ -11,19 +11,20 @@ export async function PATCH(req: Request) {
   }
 
   try {
-    const { entries } = await req.json();
+    const { entries } = ((await readJson(req)) ?? {}) as { entries?: unknown };
 
     if (
       !Array.isArray(entries) ||
-      !entries.every((entry) => Number.isInteger(entry.id))
+      entries.length > 500 ||
+      !entries.every((entry) => Number.isInteger(entry?.id))
     ) {
-      return NextResponse.json({ error: "Invalid entries" }, { status: 400 });
+      return NextResponse.json({ error: "Entradas inválidas." }, { status: 400 });
     }
 
     await updateEntriesOrder(entries, user.id);
 
     return NextResponse.json({ success: true });
   } catch (e) {
-    return NextResponse.json({ error: errorText(e) }, { status: 500 });
+    return NextResponse.json({ error: errorText(e) }, { status: errorStatus(e) });
   }
 }

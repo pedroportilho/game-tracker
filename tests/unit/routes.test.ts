@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   updateGame: vi.fn(),
   getGames: vi.fn(),
   getSeries: vi.fn(),
+  createSeries: vi.fn(),
+  addSeriesEntry: vi.fn(),
+  toggleSeriesEntry: vi.fn(),
   getChecklistProgress: vi.fn(),
   setChecklistProgress: vi.fn(),
   getGame: vi.fn(),
@@ -41,7 +44,13 @@ vi.mock("@/lib/gamesData", async (orig) => ({
   updateGame: (...a: unknown[]) => mocks.updateGame(...a),
   getGames: (...a: unknown[]) => mocks.getGames(...a),
 }));
-vi.mock("@/lib/seriesData", () => ({ getSeries: (...a: unknown[]) => mocks.getSeries(...a) }));
+vi.mock("@/lib/seriesData", async (orig) => ({
+  ...(await orig<typeof import("@/lib/seriesData")>()),
+  getSeries: (...a: unknown[]) => mocks.getSeries(...a),
+  createSeries: (...a: unknown[]) => mocks.createSeries(...a),
+  addSeriesEntry: (...a: unknown[]) => mocks.addSeriesEntry(...a),
+  toggleSeriesEntry: (...a: unknown[]) => mocks.toggleSeriesEntry(...a),
+}));
 vi.mock("@/lib/checklistsData", async (orig) => ({
   ...(await orig<typeof import("@/lib/checklistsData")>()),
   getChecklistProgress: (...a: unknown[]) => mocks.getChecklistProgress(...a),
@@ -59,6 +68,9 @@ import * as syncRoute from "@/app/api/igdb/sync-covers/route";
 import * as refreshRoute from "@/app/api/checklists/refresh/route";
 import * as progressRoute from "@/app/api/checklists/progress/route";
 import * as exportRoute from "@/app/api/export/route";
+import * as seriesRoute from "@/app/api/series/route";
+import * as entryRoute from "@/app/api/series/entry/route";
+import { HttpError } from "@/lib/errors";
 
 beforeEach(() => {
   mocks.user = fakeUser();
@@ -78,6 +90,9 @@ describe("sem login, toda rota responde 401", () => {
     ["POST /api/checklists/refresh", () => refreshRoute.POST(jsonRequest("/api/checklists/refresh", "POST"))],
     ["PATCH /api/checklists/progress", () => progressRoute.PATCH(jsonRequest("/api/checklists/progress", "PATCH", {}))],
     ["GET /api/export", () => exportRoute.GET(jsonRequest("/api/export", "GET"))],
+    ["POST /api/series", () => seriesRoute.POST(jsonRequest("/api/series", "POST", {}))],
+    ["POST /api/series/entry", () => entryRoute.POST(jsonRequest("/api/series/entry", "POST", {}))],
+    ["PATCH /api/series/entry", () => entryRoute.PATCH(jsonRequest("/api/series/entry", "PATCH", {}))],
   ])("%s", async (_name, call) => {
     mocks.user = null;
     expect((await call()).status).toBe(401);
@@ -113,6 +128,75 @@ describe("jogos: só os campos do formulário são gravados", () => {
       { title: "Celeste", platform: "Switch", platinum: true },
       "user-1",
     );
+  });
+});
+
+describe("jogos: validação e erros", () => {
+  it("POST com valor inválido → 400, sem tocar no banco", async () => {
+    const res = await gamesRoute.POST(
+      jsonRequest("/api/games", "POST", { title: "Celeste", platform: "Switch", completion: 50 }),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/Progresso/);
+    expect(mocks.createGame).not.toHaveBeenCalled();
+  });
+
+  it("POST sem título → 400", async () => {
+    const res = await gamesRoute.POST(jsonRequest("/api/games", "POST", { platform: "Switch" }));
+    expect(res.status).toBe(400);
+  });
+
+  it("PUT com valor inválido → 400, sem tocar no banco", async () => {
+    mocks.updateGame.mockClear();
+    const res = await gameRoute.PUT(
+      jsonRequest("/api/games/1", "PUT", { platform: "Atari" }),
+      params("1"),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.updateGame).not.toHaveBeenCalled();
+  });
+
+  it("PUT de jogo inexistente (ou de outro usuário) → 404", async () => {
+    mocks.updateGame.mockRejectedValue(new HttpError(404, "Jogo não encontrado."));
+    const res = await gameRoute.PUT(jsonRequest("/api/games/x", "PUT", { notes: "a" }), params("x"));
+    expect(res.status).toBe(404);
+  });
+
+  it("JSON malformado → 400", async () => {
+    const req = new Request("http://localhost/api/games", { method: "POST", body: "{nope" });
+    expect((await gamesRoute.POST(req)).status).toBe(400);
+  });
+
+  it("erro inesperado do banco continua 500", async () => {
+    mocks.createGame.mockRejectedValue(new Error("conexão caiu"));
+    const res = await gamesRoute.POST(jsonRequest("/api/games", "POST", { title: "A", platform: "Switch" }));
+    expect(res.status).toBe(500);
+  });
+});
+
+describe("séries: validação", () => {
+  it("POST série: nome vazio → 400; válido grava o nome limpo", async () => {
+    expect((await seriesRoute.POST(jsonRequest("/api/series", "POST", { name: "  " }))).status).toBe(400);
+    mocks.createSeries.mockResolvedValue({ id: 1 });
+    const ok = await seriesRoute.POST(jsonRequest("/api/series", "POST", { name: " Zelda " }));
+    expect(ok.status).toBe(201);
+    expect(mocks.createSeries).toHaveBeenCalledWith("Zelda", "user-1");
+  });
+
+  it("POST entrada: seriesId e título validados", async () => {
+    const post = (body: unknown) => entryRoute.POST(jsonRequest("/api/series/entry", "POST", body));
+    expect((await post({ seriesId: "abc", title: "A" })).status).toBe(400);
+    expect((await post({ seriesId: 1, title: "" })).status).toBe(400);
+    mocks.addSeriesEntry.mockResolvedValue({ id: 9 });
+    expect((await post({ seriesId: "1", title: "Parte 1" })).status).toBe(201);
+    expect(mocks.addSeriesEntry).toHaveBeenCalledWith(1, "Parte 1", "user-1");
+  });
+
+  it("PATCH entrada: completed precisa ser booleano; série de outro usuário → 404", async () => {
+    const patch = (body: unknown) => entryRoute.PATCH(jsonRequest("/api/series/entry", "PATCH", body));
+    expect((await patch({ id: 1, completed: "sim" })).status).toBe(400);
+    mocks.toggleSeriesEntry.mockRejectedValue(new HttpError(404, "Entrada não encontrada."));
+    expect((await patch({ id: 1, completed: true })).status).toBe(404);
   });
 });
 

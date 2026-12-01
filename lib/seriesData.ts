@@ -2,6 +2,7 @@
 // Acesso ao banco das séries (servidor). Toda consulta confere o dono da série.
 
 import { supabaseAdmin } from "./supabaseAdmin";
+import { HttpError } from "./errors";
 
 export type SeriesEntry = {
   id: number;
@@ -18,16 +19,39 @@ export type Series = {
   entries: SeriesEntry[];
 };
 
+// ─── Validação (as rotas chamam antes de gravar) ─────────────────────────────
+
+/** Texto obrigatório, sem espaços nas pontas, até `max` caracteres; senão 400. */
+export function requireText(value: unknown, label: string, max: number): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text || text.length > max) {
+    throw new HttpError(400, `${label} obrigatório (até ${max} caracteres).`);
+  }
+  return text;
+}
+
+/** Id numérico positivo (séries e entradas); senão 400. */
+export function requireId(value: unknown, label = "Id"): number {
+  const id = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  if (!Number.isInteger(id) || (id as number) <= 0) {
+    throw new HttpError(400, `${label} inválido.`);
+  }
+  return id as number;
+}
+
+// ─── Dono ────────────────────────────────────────────────────────────────────
+// Série/entrada que não existe ou é de outro usuário: 404 (não revela qual).
+
 async function ensureSeriesBelongsToUser(seriesId: number, userId: string) {
   const { data, error } = await supabaseAdmin
     .from("series")
     .select("id")
     .eq("id", seriesId)
     .eq("user_id", userId)
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
-  if (!data) throw new Error("Series not found or unauthorized");
+  if (!data) throw new HttpError(404, "Série não encontrada.");
 }
 
 async function ensureEntryBelongsToUser(entryId: number, userId: string) {
@@ -35,10 +59,10 @@ async function ensureEntryBelongsToUser(entryId: number, userId: string) {
     .from("series_entries")
     .select("series_id")
     .eq("id", entryId)
-    .single();
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
-  if (!data) throw new Error("Entry not found");
+  if (!data) throw new HttpError(404, "Entrada não encontrada.");
 
   await ensureSeriesBelongsToUser(data.series_id, userId);
 }
@@ -132,7 +156,7 @@ export async function updateEntriesOrder(
 
   // Prevent duplicate IDs
   if (new Set(ids).size !== ids.length) {
-    throw new Error("Duplicate entries");
+    throw new HttpError(400, "Entradas repetidas.");
   }
 
   // Check that all entries exist
@@ -144,14 +168,14 @@ export async function updateEntriesOrder(
   if (error) throw new Error(error.message);
 
   if (!data || data.length !== ids.length) {
-    throw new Error("Invalid entries");
+    throw new HttpError(404, "Entrada não encontrada.");
   }
 
   // Ensure all entries belong to the same series
   const seriesIds = Array.from(new Set(data.map((entry) => entry.series_id)));
 
   if (seriesIds.length !== 1) {
-    throw new Error("Entries must belong to the same series");
+    throw new HttpError(400, "As entradas precisam ser da mesma série.");
   }
 
   // Verify ownership

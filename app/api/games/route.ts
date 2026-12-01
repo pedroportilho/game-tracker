@@ -1,7 +1,7 @@
 ﻿import { NextResponse } from "next/server";
 import { getUserFromRequest } from "@/lib/auth";
-import { errorText } from "@/lib/errors";
-import { createGame, pickGameInput, type GameInput } from "@/lib/gamesData";
+import { errorStatus, errorText, readJson } from "@/lib/errors";
+import { createGame, parseGameInput, type GameInput } from "@/lib/gamesData";
 
 export async function POST(req: Request) {
   const user = await getUserFromRequest(req);
@@ -9,11 +9,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const input = pickGameInput(await req.json()) as GameInput;
+    const input = parseGameInput(await readJson(req), "create") as GameInput;
     const game = await createGame(input, user.id);
     return NextResponse.json(game, { status: 201 });
   } catch (e) {
-    console.error("POST /api/games error:", errorText(e));
-    return NextResponse.json({ error: errorText(e) }, { status: 500 });
+    const status = errorStatus(e);
+    if (status >= 500) console.error("POST /api/games error:", errorText(e));
+    return NextResponse.json({ error: errorText(e) }, { status });
   }
 }

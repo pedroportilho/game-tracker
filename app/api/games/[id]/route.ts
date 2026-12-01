@@ -1,7 +1,7 @@
 ﻿import { NextResponse } from "next/server";
 import { getUserFromRequest } from "@/lib/auth";
-import { errorText } from "@/lib/errors";
-import { updateGame, deleteGame, pickGameInput } from "@/lib/gamesData";
+import { errorStatus, errorText, readJson } from "@/lib/errors";
+import { updateGame, deleteGame, parseGameInput } from "@/lib/gamesData";
 
 export async function PUT(
   req: Request,
@@ -13,12 +13,13 @@ export async function PUT(
 
   try {
     const { id } = await params;
-    const data = pickGameInput(await req.json());
+    const data = parseGameInput(await readJson(req), "update");
     const game = await updateGame(id, data, user.id);
     return NextResponse.json(game);
   } catch (e) {
-    console.error("PUT /api/games error:", errorText(e));
-    return NextResponse.json({ error: errorText(e) }, { status: 500 });
+    const status = errorStatus(e);
+    if (status >= 500) console.error("PUT /api/games error:", errorText(e));
+    return NextResponse.json({ error: errorText(e) }, { status });
   }
 }
 
@@ -35,6 +36,6 @@ export async function DELETE(
     await deleteGame(id, user.id);
     return new NextResponse(null, { status: 204 });
   } catch (e) {
-    return NextResponse.json({ error: errorText(e) }, { status: 500 });
+    return NextResponse.json({ error: errorText(e) }, { status: errorStatus(e) });
   }
 }
