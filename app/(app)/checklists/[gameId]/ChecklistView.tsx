@@ -1,12 +1,16 @@
 "use client";
 
 import { useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
 import {
+  blockCompletion,
+  countedSections,
   gameCompletion,
+  isExtraSection,
   groupSections,
   sectionCompletion,
-  sectionsCompletion,
   sectionTotals,
+  splitLabelTag,
   stateLabel,
   toMatrix,
   toOverlayMatrix,
@@ -23,9 +27,19 @@ import { formatPercent } from "@/lib/constants";
 import { showError } from "@/components/ui/Toaster";
 import styles from "../checklists.module.css";
 
+/** Uma versão do jogo (remake/remaster) nas abas do topo. */
+export type Version = {
+  id: string;
+  label: string;
+  href: string;
+  /** null = a versão aberta (o % vem do progresso ao vivo) */
+  completion: number | null;
+};
+
 type Props = {
   game: ChecklistGame;
   initialProgress: Progress;
+  versions?: Version[];
 };
 
 /** Próximo valor ao clicar no item: check alterna, tier cicla, count soma 1. */
@@ -35,7 +49,7 @@ function nextValue(item: ChecklistItem, value: number): number {
   return Math.min(value + 1, item.max_value);
 }
 
-export function ChecklistView({ game, initialProgress }: Props) {
+export function ChecklistView({ game, initialProgress, versions = [] }: Props) {
   const [progress, setProgress] = useState<Progress>(initialProgress);
 
   // Fila de gravação por item. Antes cada clique disparava um PATCH em
@@ -105,6 +119,28 @@ export function ChecklistView({ game, initialProgress }: Props) {
         </div>
       </header>
 
+      {versions.length > 1 && (
+        <nav className={styles.versionTabs} aria-label="Versões do jogo">
+          {versions.map((v) => {
+            const on = v.id === game.id;
+            return (
+              <Link
+                key={v.id}
+                href={v.href}
+                replace
+                className={`${styles.tab} ${on ? styles.tabActive : ""}`}
+                aria-current={on ? "page" : undefined}
+              >
+                {v.label}
+                <span className={styles.tabPct}>
+                  {formatPercent(on ? overall : (v.completion ?? 0))}%
+                </span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
+
       <div className={styles.sections}>
         {groupSections(game.sections).map((block) =>
           block.kind === "tabs" ? (
@@ -156,6 +192,7 @@ function Section({
         got={got}
         total={total}
         completion={sectionCompletion(section, progress)}
+        extra={isExtraSection(section)}
       />
       <SectionBody section={section} progress={progress} onSet={onSet} />
     </section>
@@ -167,15 +204,18 @@ function SectionHead({
   got,
   total,
   completion,
+  extra = false,
 }: {
   name: string;
   got: number;
   total: number;
   completion: number;
+  extra?: boolean;
 }) {
   return (
     <div className={styles.sectionHead}>
       <h2 className={styles.sectionName}>{name}</h2>
+      {extra && <ExtraBadge />}
       <span className={styles.sectionCount}>
         {got}/{total}
       </span>
@@ -185,6 +225,15 @@ function SectionHead({
         {formatPercent(completion)}%
       </span>
     </div>
+  );
+}
+
+/** Marca de seção que não conta para o 100% (DLC, Amiibo…). */
+function ExtraBadge() {
+  return (
+    <span className={styles.extraBadge} title="Não conta para o 100% do jogo">
+      Extra
+    </span>
   );
 }
 
@@ -202,8 +251,12 @@ function TabbedSection({
 }) {
   const [active, setActive] = useState(0);
   const sections = block.parts.map((t) => t.section);
-  const totals = sections.map((s) => sectionTotals(s, progress));
+  // O cabeçalho do grupo soma só o que conta para o 100% (sem as abas extras)
+  const counted = countedSections(sections);
+  const totals = counted.map((s) => sectionTotals(s, progress));
   const current = block.parts[Math.min(active, block.parts.length - 1)];
+  const currentExtra =
+    isExtraSection(current.section) && counted.length < sections.length;
 
   return (
     <section className={styles.section}>
@@ -211,7 +264,8 @@ function TabbedSection({
         name={block.title}
         got={totals.reduce((n, t) => n + t.got, 0)}
         total={totals.reduce((n, t) => n + t.total, 0)}
-        completion={sectionsCompletion(sections, progress)}
+        completion={blockCompletion(sections, progress)}
+        extra={counted.length === sections.length && sections.every(isExtraSection)}
       />
 
       {/* Celular: lista suspensa (uma linha só); desktop: pílulas */}
@@ -223,7 +277,9 @@ function TabbedSection({
       >
         {block.parts.map((tab, i) => (
           <option key={tab.section.id} value={i}>
-            {tab.label} · {formatPercent(sectionCompletion(tab.section, progress))}%
+            {tab.label}
+            {isExtraSection(tab.section) ? " (extra)" : ""} ·{" "}
+            {formatPercent(sectionCompletion(tab.section, progress))}%
           </option>
         ))}
       </select>
@@ -240,8 +296,9 @@ function TabbedSection({
               id={`tab-${tab.section.id}`}
               aria-selected={selected}
               aria-controls={`panel-${tab.section.id}`}
-              className={`${styles.tab} ${selected ? styles.tabActive : ""}`}
+              className={`${styles.tab} ${selected ? styles.tabActive : ""} ${isExtraSection(tab.section) ? styles.tabExtra : ""}`}
               onClick={() => setActive(i)}
+              title={isExtraSection(tab.section) ? "Extra: não conta para o 100% do jogo" : undefined}
             >
               {tab.label}
               <span className={`${styles.tabPct} ${c >= 1 ? styles.sectionPctDone : ""}`}>
@@ -257,6 +314,11 @@ function TabbedSection({
         id={`panel-${current.section.id}`}
         aria-labelledby={`tab-${current.section.id}`}
       >
+        {currentExtra && (
+          <p className={styles.extraNote}>
+            <ExtraBadge /> Esta aba não conta para o 100% do jogo.
+          </p>
+        )}
         <SectionBody section={current.section} progress={progress} onSet={onSet} />
       </div>
     </section>
@@ -296,7 +358,7 @@ function OverlaySection({
         name={block.title}
         got={totals.reduce((n, t) => n + t.got, 0)}
         total={totals.reduce((n, t) => n + t.total, 0)}
-        completion={sectionsCompletion(sections, progress)}
+        completion={blockCompletion(sections, progress)}
       />
 
       <ul className={styles.legend}>
@@ -393,7 +455,10 @@ function SectionBody({
   }
   if (section.layout === "list") {
     return (
-      <ul className={styles.list}>
+      // Lista longa vira colunas no desktop (curta fica numa coluna só)
+      <ul
+        className={`${styles.list} ${section.items.length >= LIST_COLUMNS_MIN ? styles.listCols : ""}`}
+      >
         {section.items.map((item) => (
           <li key={item.id}>
             <ListRow item={item} progress={progress} onSet={onSet} />
@@ -501,8 +566,12 @@ function Tile({ item, progress, onSet }: ItemProps) {
 }
 
 // ─── List: linhas de texto ───────────────────────────────────────────────────
+const LIST_COLUMNS_MIN = 10;
+
 function ListRow({ item, progress, onSet }: ItemProps) {
   const value = valueOf(progress, item);
+  // "(The Champions' Ballad)", "(Amiibo)"… no fim do nome viram uma etiqueta
+  const { text, tag } = splitLabelTag(item.label);
   const on = value > 0;
   const state = item.kind === "check" ? null : stateLabel(item, value);
 
@@ -518,7 +587,10 @@ function ListRow({ item, progress, onSet }: ItemProps) {
       ) : (
         <span className={`${styles.dot} ${on ? styles.dotOn : ""}`} />
       )}
-      <span>{item.label}</span>
+      <span className={styles.listLabel}>
+        {text}
+        {tag && <span className={styles.listTag}>{tag}</span>}
+      </span>
       {state && <span className={styles.listState}>{state}</span>}
     </button>
   );

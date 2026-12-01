@@ -4,9 +4,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { getChecklistGame, getChecklistProgress } from "@/lib/checklistsData";
+import {
+  getChecklistCatalog,
+  getChecklistGame,
+  getChecklistProgress,
+} from "@/lib/checklistsData";
+import {
+  gameCompletion,
+  variantGroups,
+  versionLabel,
+} from "@/lib/checklists";
 import styles from "../checklists.module.css";
-import { ChecklistView } from "./ChecklistView";
+import { ChecklistView, type Version } from "./ChecklistView";
 
 export const dynamic = "force-dynamic";
 
@@ -25,28 +34,66 @@ export async function generateMetadata({
 
 export default async function ChecklistGamePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ gameId: string }>;
+  searchParams: Promise<{ f?: string }>;
 }) {
   const { gameId } = await params;
+  // Veio da lista filtrada: o "voltar" mantém o filtro
+  const { f } = await searchParams;
 
   const user = await requireUser();
 
-  // A estrutura do jogo e o progresso não dependem um do outro: busca juntos
-  const [game, progress] = await Promise.all([
+  // O jogo completo (com itens) e o catálogo enxuto (para achar as versões)
+  // vêm do cache e não dependem um do outro: busca junto
+  const [game, catalog] = await Promise.all([
     loadGame(gameId),
-    getChecklistProgress(user.id, gameId),
+    getChecklistCatalog(),
   ]);
   if (!game) notFound();
 
+  // Outras versões do mesmo jogo (remakes) viram abas no topo
+  const group = variantGroups(
+    catalog.find((fr) => fr.id === game.franchise_id)?.games ?? [],
+  ).find((gr) => gr.versions.some((v) => v.id === game.id));
+  const others = (group?.versions ?? []).filter((v) => v.id !== game.id);
+
+  // Progresso deste jogo e das outras versões numa consulta só
+  const progress = await getChecklistProgress(user.id, [
+    game.id,
+    ...others.map((v) => v.id),
+  ]);
+  const query = f ? `?f=${encodeURIComponent(f)}` : "";
+  const versions: Version[] =
+    others.length === 0
+      ? []
+      : group!.versions.map((v) => {
+          const open = v.id === game.id;
+          return {
+            id: v.id,
+            label: versionLabel(v),
+            href: `/checklists/${v.id}${query}`,
+            // a versão aberta usa o progresso ao vivo, no ChecklistView
+            completion: open ? null : gameCompletion(v, progress),
+          };
+        });
+
   return (
     <PageContent>
-      <Link href="/checklists" className={styles.back}>
+      <Link
+        href={f ? `/checklists?f=${encodeURIComponent(f)}` : "/checklists"}
+        className={styles.back}
+      >
         <ArrowLeft className={styles.iconSm} />
         Checklists
       </Link>
 
-      <ChecklistView game={game} initialProgress={progress} />
+      <ChecklistView
+        game={game}
+        initialProgress={progress}
+        versions={versions}
+      />
     </PageContent>
   );
 }

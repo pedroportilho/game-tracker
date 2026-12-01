@@ -24,6 +24,8 @@ const PAGES = [
   "/series",
   "/backlog",
   "/checklists",
+  "/checklists?f=zelda", // lista filtrada por franquia
+  "/checklists/zelda-oot?f=zelda", // "voltar" mantém o filtro
   "/checklists/zelda-oot",
   "/checklists/zelda-ww", // seções com abas (Figurines) e mapa sobreposto
   "/settings",
