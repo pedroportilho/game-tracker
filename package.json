@@ -9,7 +9,8 @@
     "lint": "next lint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:smoke": "vitest run -c vitest.smoke.config.ts"
+    "test:smoke": "vitest run -c vitest.smoke.config.ts",
+    "checklists:export": "node scripts/export-checklists.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

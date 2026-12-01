@@ -106,7 +106,14 @@ lib/
 └── constants.ts                # platforms, genres, statuses
 middleware.ts                   # session refresh + login redirect
 public/checklists/              # checklist icons and logos
+supabase/checklists/            # checklist seed: one re-runnable SQL file per game
+scripts/export-checklists.mjs   # npm run checklists:export — DB → supabase/checklists/
 ```
+
+Checklist structure lives in Supabase; `supabase/checklists/` is its versioned
+copy. After editing the DB directly, run `npm run checklists:export` and commit.
+After editing a file, run it in the Supabase SQL Editor. Either way, click
+"Recarregar checklists" in Settings (the structure is cached for 1 hour).
 
 ---
 
