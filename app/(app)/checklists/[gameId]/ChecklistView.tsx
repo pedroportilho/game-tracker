@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   blockCompletion,
   countedSections,
@@ -15,9 +16,11 @@ import {
   toMatrix,
   toOverlayMatrix,
   valueOf,
+  withNewerSaves,
   type ChecklistGame,
   type ChecklistItem,
   type ChecklistSection,
+  type LocalSave,
   type Progress,
   type SectionBlock,
 } from "@/lib/checklists";
@@ -39,8 +42,26 @@ export type Version = {
 type Props = {
   game: ChecklistGame;
   initialProgress: Progress;
+  /** Hora (do servidor, ms) em que a página foi gerada — ver withNewerSaves */
+  renderedAt: number;
   versions?: Version[];
 };
+
+// ─── Gravações desta aba do navegador ────────────────────────────────────────
+// Ficam fora do componente para sobreviver à troca de página. Ao voltar com o
+// botão Voltar, o Next mostra a página guardada (com o progresso velho); estas
+// gravações, mais novas que ela, são aplicadas por cima.
+const localSaves = new Map<string, LocalSave>();
+
+// Depois de gravar, pede ao servidor a página atual de novo (uma vez, alguns
+// segundos após o último clique). Isso também descarta as cópias guardadas das
+// outras páginas, como a lista de checklists com as porcentagens velhas.
+const REFRESH_DELAY_MS = 2500;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleRefresh(refresh: () => void) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, REFRESH_DELAY_MS);
+}
 
 /** Próximo valor ao clicar no item: check alterna, tier cicla, count soma 1. */
 function nextValue(item: ChecklistItem, value: number): number {
@@ -49,17 +70,37 @@ function nextValue(item: ChecklistItem, value: number): number {
   return Math.min(value + 1, item.max_value);
 }
 
-export function ChecklistView({ game, initialProgress, versions = [] }: Props) {
-  const [progress, setProgress] = useState<Progress>(initialProgress);
+export function ChecklistView({ game, initialProgress, renderedAt, versions = [] }: Props) {
+  const router = useRouter();
+  // Progresso do servidor + o que esta aba gravou depois que a página foi gerada
+  const [start] = useState(() =>
+    withNewerSaves(initialProgress, localSaves, renderedAt, game.id),
+  );
+  const [progress, setProgress] = useState<Progress>(start);
 
   // Fila de gravação por item. Antes cada clique disparava um PATCH em
   // paralelo; com cliques rápidos (ex.: "+" várias vezes) as requisições
   // chegavam ao banco fora de ordem e um valor antigo sobrescrevia o novo.
   // Agora há no máximo uma requisição por item em voo; cliques durante ela só
   // atualizam o valor desejado, que é enviado assim que a anterior termina.
-  const confirmed = useRef<Progress>({ ...initialProgress }); // último valor salvo
+  const confirmed = useRef<Progress>({ ...start }); // último valor salvo
   const pending = useRef(new Map<string, number>()); // valor ainda não enviado
   const sending = useRef(new Set<string>()); // itens com requisição em voo
+
+  // Dados novos do servidor (depois do refresh): passam a valer, menos os
+  // itens com clique ainda não salvo, que mantêm o valor da tela.
+  const lastServer = useRef(initialProgress);
+  useEffect(() => {
+    if (lastServer.current === initialProgress) return; // montagem inicial
+    lastServer.current = initialProgress;
+    const fresh = withNewerSaves(initialProgress, localSaves, renderedAt, game.id);
+    confirmed.current = { ...fresh };
+    setProgress((shown) => {
+      const next = { ...fresh };
+      for (const id of [...pending.current.keys(), ...sending.current]) next[id] = shown[id] ?? 0;
+      return next;
+    });
+  }, [initialProgress, renderedAt, game.id]);
 
   async function flush(itemId: string) {
     if (sending.current.has(itemId)) return; // o laço em andamento envia
@@ -70,14 +111,16 @@ export function ChecklistView({ game, initialProgress, versions = [] }: Props) {
         const value = pending.current.get(itemId)!;
         pending.current.delete(itemId);
 
-        await api("/api/checklists/progress", {
+        const res = await api<{ value: number; savedAt?: number }>("/api/checklists/progress", {
           method: "PATCH",
           body: { itemId, value },
           keepalive: true, // não perde o último clique se a aba fechar
           errorMessage: "Não foi possível salvar — a alteração foi desfeita.",
         });
         confirmed.current[itemId] = value;
+        localSaves.set(itemId, { value, at: res?.savedAt ?? Date.now() });
       }
+      scheduleRefresh(() => router.refresh());
     } catch (e) {
       // Volta ao último valor que o servidor realmente gravou.
       pending.current.delete(itemId);
@@ -469,10 +512,19 @@ function SectionBody({
   }
   return (
     <ul className={styles.grid}>
-      {section.items.map((item) => (
-        <li key={item.id}>
-          <Tile item={item} progress={progress} onSet={onSet} />
-        </li>
+      {section.items.map((item, i) => (
+        <Fragment key={item.id}>
+          {/* group_label muda de um item para o seguinte → "·" entre eles
+              (ex.: o item especial de fim de jogo depois dos upgrades) */}
+          {i > 0 && (item.group_label ?? null) !== (section.items[i - 1].group_label ?? null) && (
+            <li className={styles.gridSep} aria-hidden>
+              ·
+            </li>
+          )}
+          <li>
+            <Tile item={item} progress={progress} onSet={onSet} />
+          </li>
+        </Fragment>
       ))}
     </ul>
   );

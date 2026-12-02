@@ -319,8 +319,13 @@ describe("PATCH /api/checklists/progress", () => {
 
   it("grava e devolve o valor salvo", async () => {
     mocks.setChecklistProgress.mockResolvedValue(1);
+    const before = Date.now();
     const res = await patch({ itemId: "zelda-oot.songs.zelda", value: 1 });
-    expect(await res.json()).toEqual({ value: 1 });
+    const body = await res.json();
+    expect(body.value).toBe(1);
+    // savedAt: hora do servidor na gravação (a página compara com a dela)
+    expect(body.savedAt).toBeGreaterThanOrEqual(before);
+    expect(body.savedAt).toBeLessThanOrEqual(Date.now());
     expect(mocks.setChecklistProgress).toHaveBeenCalledWith("user-1", "zelda-oot.songs.zelda", 1);
   });
 });

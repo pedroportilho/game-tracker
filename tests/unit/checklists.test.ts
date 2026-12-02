@@ -17,6 +17,7 @@ import {
   toMatrix,
   toOverlayMatrix,
   valueOf,
+  withNewerSaves,
   type ChecklistGame,
   type ChecklistItem,
   type ChecklistSection,
@@ -310,5 +311,27 @@ describe("seções extras (peso 0)", () => {
     expect(isExtraSection(dlc)).toBe(true);
     expect(countedSections([base, dlc])).toEqual([base]);
     expect(countedSections([dlc])).toEqual([dlc]);
+  });
+});
+
+describe("withNewerSaves (página guardada pelo botão Voltar)", () => {
+  const server = { "g.a": 1, "g.b": 2 };
+  const saves = new Map([
+    ["g.a", { value: 0, at: 2000 }], // desmarcado depois da página → vale
+    ["g.b", { value: 5, at: 500 }], // gravado antes da página → servidor já tem
+    ["g.c", { value: 3, at: 2000 }], // item novo marcado depois → vale
+    ["h.x", { value: 9, at: 2000 }], // outro jogo → ignora
+  ]);
+
+  it("aplica só as gravações mais novas que a página, deste jogo", () => {
+    expect(withNewerSaves(server, saves, 1000, "g")).toEqual({ "g.a": 0, "g.b": 2, "g.c": 3 });
+  });
+
+  it("sem gravações novas, é o progresso do servidor", () => {
+    expect(withNewerSaves(server, saves, 5000, "g")).toEqual(server);
+  });
+
+  it("não confunde jogos com prefixo parecido (g vs g2)", () => {
+    expect(withNewerSaves({}, new Map([["g2.a", { value: 1, at: 2000 }]]), 1000, "g")).toEqual({});
   });
 });

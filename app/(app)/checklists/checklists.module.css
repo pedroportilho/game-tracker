@@ -435,6 +435,18 @@
   gap: 1.5rem 0.75rem;
 }
  
+/* "·" entre partes de uma grade (item.group_label muda): da altura do ícone */
+.gridSep {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 4rem;
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--dim);
+  user-select: none;
+}
+
 .tile {
   display: flex;
   flex-direction: column;

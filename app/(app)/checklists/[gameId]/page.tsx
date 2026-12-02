@@ -44,6 +44,9 @@ export default async function ChecklistGamePage({
   const { f } = await searchParams;
 
   const user = await requireUser();
+  // Hora em que esta página foi gerada, ANTES de ler o progresso do banco:
+  // gravações feitas depois disso não estão nela (ver withNewerSaves)
+  const renderedAt = Date.now();
 
   // O jogo completo (com itens) e o catálogo enxuto (para achar as versões)
   // vêm do cache e não dependem um do outro: busca junto
@@ -92,6 +95,7 @@ export default async function ChecklistGamePage({
       <ChecklistView
         game={game}
         initialProgress={progress}
+        renderedAt={renderedAt}
         versions={versions}
       />
     </PageContent>

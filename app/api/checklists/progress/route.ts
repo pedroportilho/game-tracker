@@ -15,7 +15,9 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Invalid body" }, { status: 400 });
     }
     const saved = await setChecklistProgress(user.id, itemId, value);
-    return NextResponse.json({ value: saved });
+    // savedAt (horário do servidor): a página compara com a hora em que foi
+    // gerada para saber se a cópia guardada pelo navegador já está velha
+    return NextResponse.json({ value: saved, savedAt: Date.now() });
   } catch (e) {
     const status =
       errorStatus(e) !== 500

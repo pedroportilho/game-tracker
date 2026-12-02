@@ -10,7 +10,11 @@ export interface ChecklistItem {
   id: string;
   section_id: string;
   label: string;
-  group_label: string | null; // só em seções 'matrix': nome da linha
+  /**
+   * Em 'matrix': nome da linha. Em 'grid': marca uma parte separada — quando
+   * muda de um item para o seguinte, a grade mostra um "·" entre os dois.
+   */
+  group_label: string | null;
   kind: ItemKind;
   max_value: number;
   tiers: string[] | null; // só kind = 'tier'
@@ -55,6 +59,29 @@ export type SectionCore = Pick<ChecklistSection, "name" | "layout" | "weight"> &
 export type GameCore = Pick<ChecklistGame, "id" | "sort" | "variant_of"> & {
   sections: SectionCore[];
 };
+
+/** Uma gravação confirmada pelo servidor, com o horário dele (ms). */
+export type LocalSave = { value: number; at: number };
+
+/**
+ * Progresso vindo do servidor + gravações deste navegador feitas DEPOIS que a
+ * página foi gerada no servidor (renderedAt). Ao voltar com o botão Voltar, o
+ * Next reaproveita a página guardada, com o progresso de quando ela foi aberta;
+ * sem isto, o que foi marcado depois aparecia desmarcado (e um "+" num contador
+ * partia do valor velho e gravava por cima do certo).
+ */
+export function withNewerSaves(
+  server: Progress,
+  saves: ReadonlyMap<string, LocalSave>,
+  renderedAt: number,
+  gameId: string,
+): Progress {
+  const out = { ...server };
+  for (const [itemId, save] of saves) {
+    if (save.at > renderedAt && itemId.startsWith(`${gameId}.`)) out[itemId] = save.value;
+  }
+  return out;
+}
 
 /** Valor do item, sempre entre 0 e max_value. */
 export function valueOf(progress: Progress, item: ItemCore): number {
